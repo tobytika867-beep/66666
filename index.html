@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <title>3D森マップ・三人称視点</title>
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      overflow: hidden;
+      height: 100%;
+      background: #87ceeb; /* 空色 */
+    }
+    #info {
+      position: fixed;
+      top: 10px;
+      left: 10px;
+      padding: 8px 12px;
+      background: rgba(0, 0, 0, 0.6);
+      color: #fff;
+      font-family: system-ui, sans-serif;
+      font-size: 12px;
+      border-radius: 8px;
+      z-index: 10;
+      line-height: 1.4;
+    }
+  </style>
+</head>
+<body>
+<div id="info">
+  3D森マップ・三人称視点デモ<br>
+  <b>W / S</b>：前進 / 後退（向いている方向）<br>
+  <b>A / D</b>：左右移動（横に移動）<br>
+  <b>← →</b>：向きを変える（左 / 右）<br>
+  プレイヤー：赤い丸
+</div>
+
+<!-- three.js をCDNから読み込み -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r152/three.min.js"></script>
+<script>
+  // ===== 基本セットアップ =====
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(0x87ceeb); // 明るい空色
+
+  const camera = new THREE.PerspectiveCamera(
+    75, window.innerWidth / window.innerHeight, 0.1, 1000
+  );
+
+  const renderer = new THREE.WebGLRenderer({ antialias: true });
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  document.body.appendChild(renderer.domElement);
+
+  // ===== 地面（草原：ライトに影響されない材質） =====
+  const groundSize = 400;
+  const groundGeom = new THREE.PlaneGeometry(groundSize, groundSize);
+  const groundMat = new THREE.MeshBasicMaterial({
+    color: 0x55aa55
+  });
+  const ground = new THREE.Mesh(groundGeom, groundMat);
+  ground.rotation.x = -Math.PI / 2;
+  scene.add(ground);
+
+  // ===== 木をランダムに配置 =====
+  const forest = new THREE.Group();
+  scene.add(forest);
+
+  const trunkHeight = 6;
+  const trunkGeom = new THREE.CylinderGeometry(0.6, 0.8, trunkHeight, 8);
+  const leafGeom = new THREE.SphereGeometry(3, 16, 16);
+
+  const trunkMat = new THREE.MeshBasicMaterial({ color: 0x8b4513 }); // 茶
+  const leafMat = new THREE.MeshBasicMaterial({ color: 0x00aa00 });  // 緑
+
+  const treeCount = 80;
+
+  for (let i = 0; i < treeCount; i++) {
+    const tree = new THREE.Group();
+
+    const trunk = new THREE.Mesh(trunkGeom, trunkMat);
+    trunk.position.y = trunkHeight / 2;
+
+    const leaf = new THREE.Mesh(leafGeom, leafMat);
+    leaf.position.y = trunkHeight + 2.5;
+
+    tree.add(trunk);
+    tree.add(leaf);
+
+    // ランダム位置（中央付近は少し空ける）
+    let x, z;
+    do {
+      x = (Math.random() - 0.5) * (groundSize - 40);
+      z = (Math.random() - 0.5) * (groundSize - 40);
+    } while (Math.abs(x) < 10 && Math.abs(z) < 10);
+
+    tree.position.set(x, 0, z);
+    forest.add(tree);
+  }
+
+  // ===== プレイヤー（赤い丸） =====
+  // どこにスポーンするか：木の近く
+  let spawnX = 0;
+  let spawnZ = 0;
+  if (forest.children.length > 0) {
+    const nearTree = forest.children[0]; // 最初の木の近く
+    spawnX = nearTree.position.x + 5;
+    spawnZ = nearTree.position.z + 5;
+  }
+
+  const playerGeom = new THREE.CylinderGeometry(1.5, 1.5, 1, 20);
+  const playerMat = new THREE.MeshBasicMaterial({ color: 0xff0000 }); // 赤
+  const player = new THREE.Mesh(playerGeom, playerMat);
+  player.position.set(spawnX, 0.5, spawnZ);
+  scene.add(player);
+
+  // ===== カメラ初期位置（三人称：後ろ＆上） =====
+  let playerYaw = 0; // 向き（Y軸周り）
+
+  const cameraOffset = new THREE.Vector3(0, 8, 15); // プレイヤーからのオフセット
+
+  function updateCamera() {
+    const offset = cameraOffset.clone();
+    // プレイヤーの向きに合わせてカメラ位置も回転
+    offset.applyAxisAngle(new THREE.Vector3(0, 1, 0), playerYaw);
+    camera.position.copy(player.position).add(offset);
+    camera.lookAt(
+      player.position.x,
+      player.position.y + 3,
+      player.position.z
+    );
+  }
+
+  updateCamera();
+
+  // ===== 中央に目印の丸い広場（遠くに見える用） =====
+  const padGeom = new THREE.CircleGeometry(15, 32);
+  const padMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+  const pad = new THREE.Mesh(padGeom, padMat);
+  pad.rotation.x = -Math.PI / 2;
+  pad.position.set(0, 0.01, 0);
+  scene.add(pad);
+
+  // ===== キー入力 =====
+  const keys = {
+    forward: false,
+    back: false,
+    left: false,
+    right: false,
+    turnLeft: false,
+    turnRight: false
+  };
+
+  window.addEventListener("keydown", (e) => {
+    switch (e.code) {
+      case "KeyW": keys.forward = true; break;
+      case "KeyS": keys.back = true; break;
+      case "KeyA": keys.left = true; break;
+      case "KeyD": keys.right = true; break;
+      case "ArrowLeft": keys.turnLeft = true; break;
+      case "ArrowRight": keys.turnRight = true; break;
+    }
+  });
+
+  window.addEventListener("keyup", (e) => {
+    switch (e.code) {
+      case "KeyW": keys.forward = false; break;
+      case "KeyS": keys.back = false; break;
+      case "KeyA": keys.left = false; break;
+      case "KeyD": keys.right = false; break;
+      case "ArrowLeft": keys.turnLeft = false; break;
+      case "ArrowRight": keys.turnRight = false; break;
+    }
+  });
+
+  // ===== アニメーション =====
+  const moveSpeed = 0.4;
+  const turnSpeed = 0.04;
+  const worldLimit = groundSize / 2 - 5;
+
+  function animate() {
+    requestAnimationFrame(animate);
+
+    // 向き（回転）
+    if (keys.turnLeft)  playerYaw += turnSpeed;
+    if (keys.turnRight) playerYaw -= turnSpeed;
+
+    player.rotation.y = playerYaw;
+
+    // 移動ベクトル（プレイヤー基準）
+    const localDir = new THREE.Vector3();
+    if (keys.forward) localDir.z -= 1;
+    if (keys.back)    localDir.z += 1;
+    if (keys.left)    localDir.x -= 1;
+    if (keys.right)   localDir.x += 1;
+
+    if (localDir.lengthSq() > 0) {
+      localDir.normalize();
+      // プレイヤーの向きに合わせて回転
+      localDir.applyAxisAngle(new THREE.Vector3(0, 1, 0), playerYaw);
+      localDir.multiplyScalar(moveSpeed);
+      player.position.add(localDir);
+
+      // ワールド外に出ないように制限
+      player.position.x = Math.max(-worldLimit, Math.min(worldLimit, player.position.x));
+      player.position.z = Math.max(-worldLimit, Math.min(worldLimit, player.position.z));
+    }
+
+    // カメラ追従
+    updateCamera();
+
+    renderer.render(scene, camera);
+  }
+  animate();
+
+  // ===== リサイズ対応 =====
+  window.addEventListener("resize", () => {
+    camera.aspect = window.innerWidth / window.innerHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(window.innerWidth, window.innerHeight);
+  });
+</script>
+</body>
+</html>
